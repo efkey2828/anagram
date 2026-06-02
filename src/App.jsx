@@ -108,6 +108,7 @@ const MIN_LETTER_COLUMNS = 4;
 const MAX_APP_WIDTH = "max-w-[450px]";
 const SPACE_TILE = { id: "space", letter: " ", isSpace: true };
 const TILE_ROTATIONS = ["-1.6deg", "1.1deg", "-0.9deg", "1.8deg", "-1.2deg", "0.7deg", "1.4deg"];
+const EMPTY_REVEALED_HINTS = { nationality: false, club: false };
 
 function createTiles(word) {
   const tiles = [];
@@ -260,7 +261,7 @@ function App() {
   const [selectedTiles, setSelectedTiles] = useState([]);
   const [shuffledTiles, setShuffledTiles] = useState([]);
   const [status, setStatus] = useState(GAME_STATUS.PLAYING);
-  const [hintLevel, setHintLevel] = useState(0);
+  const [revealedHints, setRevealedHints] = useState(EMPTY_REVEALED_HINTS);
   const [hintRights, setHintRights] = useState(INITIAL_HINT_RIGHTS);
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [isChangingQuestion, setIsChangingQuestion] = useState(false);
@@ -314,7 +315,7 @@ function App() {
       setTimeLeft(QUESTION_SECONDS);
       setSelectedTiles([]);
       setShuffledTiles([]);
-      setHintLevel(0);
+      setRevealedHints(EMPTY_REVEALED_HINTS);
       setHintRights(INITIAL_HINT_RIGHTS);
       setWrongAttempts(0);
       setLevelUpMessage("");
@@ -464,14 +465,17 @@ function App() {
     setShuffledTiles(shuffleWord(targetWord, difficultyStage.id));
   }, [difficultyStage.id, isSuccess, status, targetWord]);
 
-  const handleRevealHint = useCallback(() => {
-    if (hintLevel >= 2 || hintRights <= 0 || isSuccess) {
+  const handleRevealHint = useCallback((hintType) => {
+    if (revealedHints[hintType] || hintRights <= 0 || isSuccess) {
       return;
     }
 
-    setHintLevel((currentLevel) => Math.min(2, currentLevel + 1));
+    setRevealedHints((currentHints) => ({
+      ...currentHints,
+      [hintType]: true,
+    }));
     setHintRights((currentRights) => Math.max(0, currentRights - 1));
-  }, [hintLevel, hintRights, isSuccess]);
+  }, [hintRights, isSuccess, revealedHints]);
 
   const handleNextPlayer = useCallback(() => {
     if (!isSuccess || isChangingQuestion) {
@@ -495,6 +499,7 @@ function App() {
     setUsedPlayerIds(new Set());
     setPlayerIndex(0);
     setHintRights(INITIAL_HINT_RIGHTS);
+    setRevealedHints(EMPTY_REVEALED_HINTS);
     setWrongAttempts(0);
     setLevelUpMessage("");
     setStatus(GAME_STATUS.PLAYING);
@@ -513,7 +518,7 @@ function App() {
 
     setSelectedTiles(createEmptyGuess(currentPlayer.name));
     setShuffledTiles(shuffleWord(currentPlayer.name, difficultyStage.id));
-    setHintLevel(0);
+    setRevealedHints(EMPTY_REVEALED_HINTS);
     setWrongAttempts(0);
     setTimeLeft(QUESTION_SECONDS);
     setStatus(GAME_STATUS.PLAYING);
@@ -710,8 +715,8 @@ function App() {
             </div>
 
             <HintPanel
-              disabled={hintLevel >= 2 || hintRights <= 0 || isSuccess}
-              hintLevel={hintLevel}
+              disabled={isSuccess}
+              revealedHints={revealedHints}
               hintRights={hintRights}
               onReveal={handleRevealHint}
               player={currentPlayer}
@@ -761,7 +766,7 @@ function OnlineMatch({ onExit, roomId, seat }) {
   const [selectedTiles, setSelectedTiles] = useState([]);
   const [shuffledTiles, setShuffledTiles] = useState([]);
   const [status, setStatus] = useState(GAME_STATUS.PLAYING);
-  const [hintLevel, setHintLevel] = useState(0);
+  const [revealedHints, setRevealedHints] = useState(EMPTY_REVEALED_HINTS);
   const [hintRights, setHintRights] = useState(INITIAL_HINT_RIGHTS);
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [passRights, setPassRights] = useState(INITIAL_PASS_RIGHTS);
@@ -890,7 +895,7 @@ function OnlineMatch({ onExit, roomId, seat }) {
 
     setSelectedTiles(createEmptyGuess(targetWord));
     setShuffledTiles(shuffleWord(targetWord, difficultyStage.id));
-    setHintLevel(0);
+    setRevealedHints(EMPTY_REVEALED_HINTS);
     setWrongAttempts(0);
     setStatus(GAME_STATUS.PLAYING);
   }, [difficultyStage.id, me?.currentQuestionIndex, targetWord]);
@@ -1099,12 +1104,15 @@ function OnlineMatch({ onExit, roomId, seat }) {
     setShuffledTiles(shuffleWord(targetWord, difficultyStage.id));
   };
 
-  const handleRevealHint = () => {
-    if (hintRights <= 0 || hintLevel >= 2) {
+  const handleRevealHint = (hintType) => {
+    if (hintRights <= 0 || revealedHints[hintType]) {
       return;
     }
 
-    setHintLevel((currentLevel) => Math.min(2, currentLevel + 1));
+    setRevealedHints((currentHints) => ({
+      ...currentHints,
+      [hintType]: true,
+    }));
     setHintRights((currentRights) => Math.max(0, currentRights - 1));
   };
 
@@ -1205,8 +1213,8 @@ function OnlineMatch({ onExit, roomId, seat }) {
               </div>
 
               <HintPanel
-                disabled={hintLevel >= 2 || hintRights <= 0}
-                hintLevel={hintLevel}
+                disabled={isEliminated || me.isFinished}
+                revealedHints={revealedHints}
                 hintRights={hintRights}
                 onReveal={handleRevealHint}
                 player={currentPlayer}
@@ -1821,39 +1829,52 @@ const LetterBank = memo(function LetterBank({ tiles, selectedTileIds, disabled, 
   );
 });
 
-const HintPanel = memo(function HintPanel({ disabled, hintLevel, hintRights, onReveal, player }) {
-  const buttonLabel = hintLevel === 0 ? "Ülkeyi Göster" : "Kulübü Göster";
-  const hintTitle = hintRights <= 0 ? "İpucu hakkın kalmadı" : buttonLabel;
-
+const HintPanel = memo(function HintPanel({ disabled, hintRights, onReveal, player, revealedHints }) {
   return (
     <div className="mt-4 flex items-center gap-2 transition duration-300 ease-out">
       <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 text-sm">
-        <HintMetric isVisible={hintLevel >= 1} label="Ülke" value={player.nationality} />
-        <HintMetric isVisible={hintLevel >= 2} label="Kulüp" value={player.club} />
+        <HintMetric
+          isDisabled={disabled || hintRights <= 0}
+          isVisible={revealedHints.nationality}
+          label="Ülke"
+          onReveal={() => onReveal("nationality")}
+          value={player.nationality}
+        />
+        <HintMetric
+          isDisabled={disabled || hintRights <= 0}
+          isVisible={revealedHints.club}
+          label="Kulüp"
+          onReveal={() => onReveal("club")}
+          value={player.club}
+        />
       </div>
 
-      <button
-        type="button"
-        onClick={onReveal}
-        disabled={disabled}
-        className="sticker-cut grid size-12 shrink-0 place-items-center rounded-xl text-[#17345a] transition duration-300 ease-out hover:rotate-[-2deg] active:translate-y-1 disabled:cursor-not-allowed disabled:opacity-45"
-        aria-label={hintLevel >= 2 ? "İpucu tamamlandı" : hintTitle}
-        title={hintLevel >= 2 ? "İpucu tamamlandı" : hintTitle}
+      <div
+        className="sticker-cut grid size-12 shrink-0 place-items-center rounded-xl text-[#17345a]"
+        aria-label={hintRights <= 0 ? "İpucu hakkın kalmadı" : `Kalan ipucu hakkı: ${hintRights}`}
+        title={hintRights <= 0 ? "İpucu hakkın kalmadı" : `Kalan ipucu hakkı: ${hintRights}`}
       >
         <BadgeInfo className="size-5" />
-      </button>
+      </div>
     </div>
   );
 });
 
-const HintMetric = memo(function HintMetric({ isVisible, label, value }) {
+const HintMetric = memo(function HintMetric({ isDisabled, isVisible, label, onReveal, value }) {
   return (
-    <div className="sticker-cut min-w-0 rotate-[-0.5deg] rounded-xl px-3 py-2 transition duration-300 ease-out">
+    <button
+      type="button"
+      onClick={onReveal}
+      disabled={isVisible || isDisabled}
+      className="sticker-cut min-w-0 rotate-[-0.5deg] rounded-xl px-3 py-2 text-left transition duration-300 ease-out hover:rotate-0 active:translate-y-1 disabled:cursor-not-allowed disabled:opacity-75"
+      aria-label={isVisible ? `${label}: ${value}` : `${label} ipucunu göster`}
+      title={isVisible ? `${label}: ${value}` : `${label} ipucunu göster`}
+    >
       <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#c73031]">{label}</p>
       <p className={`mt-0.5 truncate font-display text-base font-black tracking-wide transition duration-300 ease-out ${isVisible ? "text-[#17345a]" : "text-[#8b7a4f]"}`}>
         {isVisible ? value : "Kilitli"}
       </p>
-    </div>
+    </button>
   );
 });
 
